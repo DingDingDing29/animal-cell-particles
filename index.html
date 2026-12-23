@@ -395,7 +395,7 @@
 
   const vsh = `
     attribute vec3 aColor; attribute float aSize; attribute float aAlpha; attribute float aGroup; attribute vec3 aNormal;
-    uniform float uProj; uniform float uFocusDist; uniform float uAperture; uniform float uPathA[5]; uniform float uGroupA[13];
+    uniform float uProj; uniform float uFocusDist; uniform float uAperture; uniform float uPathA[5]; uniform float uGroupA[13]; uniform float uMaxPt;
     varying vec3 vColor; varying float vAlpha; varying float vBlur; varying float vHot;
     void main(){
       vec4 mv = modelViewMatrix * vec4(position, 1.0);
@@ -409,8 +409,9 @@
       vBlur = clamp(coc * 6.0, 0.0, 1.0);
       vColor = aColor; vHot = smoothstep(0.55, 1.0, aAlpha);
       vAlpha = aAlpha * f * fr / (1.0 + coc * coc * 90.0);
-      gl_PointSize = max(1.5, (aSize * 3.2 + coc * 1.6) * uProj / dist);
+      gl_PointSize = clamp((aSize * 3.2 + coc * 1.6) * uProj / dist, 1.5, uMaxPt);   // cap: zoomed-in bokeh discs are the main fill cost
       gl_Position = projectionMatrix * mv;
+      if (vAlpha < 0.004) { gl_PointSize = 0.0; gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }   // invisible anyway: skip before it costs fill
     }`;
   const fsh = `
     varying vec3 vColor; varying float vAlpha; varying float vBlur; varying float vHot;
@@ -424,7 +425,7 @@
     }`;
   const mkMat = () => new THREE.ShaderMaterial({ vertexShader: vsh, fragmentShader: fsh, transparent: true, depthWrite: false,
     blending: THREE.AdditiveBlending,
-    uniforms: { uProj: { value: 1 }, uFocusDist: { value: 20 }, uAperture: { value: 0.055 },
+    uniforms: { uProj: { value: 1 }, uFocusDist: { value: 20 }, uAperture: { value: 0.055 }, uMaxPt: { value: 128 },
       uPathA: { value: [1, 1, 1, 1, 1] }, uGroupA: { value: new Array(13).fill(1) } } });
 
   const geo = new THREE.BufferGeometry();
@@ -541,27 +542,42 @@
 
   // ---------- camera / interaction ----------
   let WH = [1, 1], dirty = true, focusDist = -1, lastInput = -1e9, narrow = false;
+  let drag = null, pinch = null, lastDragMoved = 0;
   const resize = () => {
     const W = canvas.clientWidth, H = canvas.clientHeight;
     narrow = W < 760 || H < 520 || W / H < 1;
     if (!tiltTouched) tilt = (W / H < 1 ? 40 : 4.6) * Math.PI / 180;   // portrait: look from higher up so the flat cell reads rounder and larger
     document.body.classList.toggle('narrow', narrow);
     $('hint').textContent = narrow ? D.ui.hintTouch : D.ui.hint;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); renderer.setSize(W, H, false);   // cap DPR: phones at 3x would triple the fill cost
     camera.aspect = W / H; camera.updateProjectionMatrix();
-    const proj = H * renderer.getPixelRatio() / (2 * Math.tan(camera.fov * Math.PI / 360));
-    mat.uniforms.uProj.value = proj; pathMat.uniforms.uProj.value = proj;
     $('wires').setAttribute('viewBox', `0 0 ${W} ${H}`);
     WH = [W, H]; dirty = true; focusDist = -1;   // re-snap focus: camera distance changes with the layout
+    curPR = 0; setPR(); labSize = null;
+  };
+  // render resolution: phones draw at <=1.5x; zoomed in, or while a finger is moving, drop further (fill cost grows with zoom²)
+  let curPR = 0, labSize = null;
+  const wantPR = () => {
+    const dpr = window.devicePixelRatio || 1;
+    if (!narrow) return Math.min(dpr, 2);
+    let pr = Math.min(dpr, 1.5) * Math.min(1, 1.25 / zoom);
+    if (pinch || (drag && drag.moved > 6)) pr = Math.min(pr, 1);
+    return Math.max(Math.min(1, dpr), Math.round(pr * 4) / 4);   // never below 1 device px per CSS px: softer than that reads as blur
+  };
+  const setPR = () => {
+    const pr = wantPR(); if (pr === curPR) return;
+    curPR = pr; renderer.setPixelRatio(pr); renderer.setSize(WH[0], WH[1], false);
+    const proj = WH[1] * pr / (2 * Math.tan(camera.fov * Math.PI / 360));
+    mat.uniforms.uProj.value = pathMat.uniforms.uProj.value = proj;
+    mat.uniforms.uMaxPt.value = pathMat.uniforms.uMaxPt.value = (narrow ? 36 : 96) * pr;
   };
   resize(); window.addEventListener('resize', resize);
+  document.fonts && document.fonts.ready.then(() => { labSize = null; });
   const placeCamera = () => {
     const fit = Math.max(1, (16 / 9) / camera.aspect) * (narrow ? (camera.aspect < 1 ? 0.74 : 1.05) : 1) / zoom;
     camera.position.set(0, 9.6 * fit, 19.6 * fit); camera.lookAt(0.3, -0.2, 0);
     camera.updateMatrixWorld();
   };
 
-  let drag = null, pinch = null, lastDragMoved = 0;
   const ptrs = new Map(), art = $('art');
   const toScreen = v => { const p = v.clone().applyMatrix4(world.matrixWorld).project(camera); return [(p.x + 1) / 2 * WH[0], (1 - p.y) / 2 * WH[1], p.z]; };
   const SMALL = new Set(['nucleolus', 'centro', 'vesicle', 'lyso', 'perox']);
@@ -646,7 +662,8 @@
   };
   const layoutNarrow = () => {
     const [W, H] = WH, [top, bottom] = narrowLimits(), box = cellBox();
-    const items = labs.map(l => { const [x, y] = toScreen(anchors[l.o.id]); return { l, x, y, w: l.el.offsetWidth, h: l.el.offsetHeight }; });
+    if (!labSize) labSize = labs.map(l => [l.el.offsetWidth, l.el.offsetHeight]);   // re-measured on resize / font load
+    const items = labs.map((l, k) => { const [x, y] = toScreen(anchors[l.o.id]); return { l, x, y, w: labSize[k][0], h: labSize[k][1] }; });
     const h = Math.max(...items.map(i => i.h)), step = h + 6;
     if (W < H) {   // portrait: two lines above the cell, two below
       items.sort((a, b) => a.y - b.y);
@@ -703,7 +720,7 @@
 
   // ---------- frame ----------
   const draw = () => {
-    placeCamera();
+    setPR(); placeCamera();
     world.rotation.set(tilt, rotY, 0); world.updateMatrixWorld();
     // depth of field: focus on the selected organelle / path, else the cell centre
     const tgt = focusTarget ? focusTarget.clone().applyMatrix4(world.matrixWorld) : new THREE.Vector3(0, 0, 0);
@@ -714,7 +731,7 @@
     renderer.render(scene, camera);
     layoutLabels();
   };
-  window.__cellDebug = { pickCenter: id => { const k = picks.find(q => q.id === id); return k && toScreen(k.c).slice(0, 2); }, pickAt, zoom: () => zoom, rot: () => rotY, narrow: () => narrow };   // for automated interaction tests
+  window.__cellDebug = { pickCenter: id => { const k = picks.find(q => q.id === id); return k && toScreen(k.c).slice(0, 2); }, pickAt, zoom: () => zoom, rot: () => rotY, narrow: () => narrow, pr: () => curPR };   // for automated interaction tests
   apply();
   if (FREEZE) { draw(); window.__ready = true; return; }
   draw(); window.__ready = true;
