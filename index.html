@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>動物細胞 · 3D 粒子</title>
+<meta name="description" content="可旋轉的 3D 粒子動物細胞：點胞器看說明，看蛋白質怎麼被送到各個胞器。">
+<!--
+  互動頁：3D 粒子發光動物細胞（簡報 16:9）。雙擊就能離線開。
+  顏色只在 :root；JS 從 CSS 變數讀色。畫面上的字都在 data.js（script 裡的字不會被字型打包收到）。
+  操作：拖曳旋轉、滾輪縮放、點胞器或標籤看說明、點路徑只看那一條、Esc 回總覽。
+  截圖參數（drawkit）：?focus=<胞器 id>  ?path=<路徑 id>  ?paths=0  ?rot=<度>  ?tilt=<度>  ?zoom=<倍>  ?t=<秒>  ?freeze=1
+  three r170 用 vendor/three/build/three.classic.js（classic script），因為 file:// 不能載 ES module。
+-->
+<link rel="stylesheet" href="fonts/fonts.css">
+<style>
+  :root {
+    /* 量自 Erin 給的參考圖（光譜粒子波）：背景、主藍、青藍、靛紫，與少量金、青綠、淡紫閃光 */
+    --bg: #050715;
+    --bg-glow: #0d1433;
+    --s-blue: #2a3c88;
+    --s-cyan: #2f75ac;
+    --s-indigo: #3f297d;
+    --s-gold: #dbbb92;
+    --s-teal: #92dbc5;
+    --s-lilac: #a87fd3;
+    /* 提的：熱白核心、路徑金 */
+    --s-hot: #f4f6ff;
+    --s-path: #ffd08a;
+    --ink: #eef3ff;
+    --ink-dim: #8a95b8;
+    --line: #8a95b8;
+    --card: #0b1029;
+    --card-edge: #2c3666;
+  }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); overflow: hidden;
+    font-family: "Kit Sans", sans-serif; -webkit-user-select: none; user-select: none; }
+  #art { position: relative; width: 100vw; height: 100vh; overflow: hidden;
+    background: radial-gradient(ellipse 60% 55% at 50% 52%, var(--bg-glow), var(--bg) 72%); }
+  #gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+  #gl.drag { cursor: grabbing; }
+  #gl.hover { cursor: pointer; }
+  #wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #wires line { stroke: var(--line); stroke-width: 1; opacity: .55; transition: opacity .3s; }
+  #wires circle { fill: var(--ink); transition: opacity .3s; }
+  #wires .dim { opacity: .12; }
+  #labels { position: absolute; inset: 0; pointer-events: none; }
+  .lab { position: absolute; transform: translateY(-50%); white-space: nowrap; line-height: 1.15; pointer-events: auto;
+    cursor: pointer; padding: 4px 6px; border-radius: 6px; transition: opacity .3s, background .2s; }
+  .lab:hover { background: var(--card); }
+  .lab .zh { font-size: clamp(13px, 1.2vw, 23px); font-weight: 500; letter-spacing: .04em; }
+  .lab .en { font-size: clamp(10px, .8vw, 15px); font-weight: 300; color: var(--ink-dim); letter-spacing: .02em; }
+  .lab.right { text-align: left; }
+  .lab.left { text-align: right; }
+  .lab.dim { opacity: .25; }
+  .lab.on .zh { color: var(--s-path); }
+  header { position: absolute; left: 4.2vw; top: 5.2vh; pointer-events: none; }
+  header h1 { margin: 0; font-size: clamp(24px, 2.6vw, 52px); font-weight: 600; letter-spacing: .08em; }
+  header h1 span { font-weight: 200; color: var(--ink-dim); margin-left: .6em; letter-spacing: .02em; font-size: .62em; }
+  header p { margin: .5em 0 0; font-size: clamp(12px, 1.05vw, 20px); font-weight: 300; color: var(--ink-dim); letter-spacing: .04em; }
+  #paths { position: absolute; left: 4.2vw; bottom: 4.6vh; font-size: clamp(11px, .85vw, 16px); }
+  #paths .head { display: flex; align-items: center; gap: .7em; margin-bottom: .6em; color: var(--ink-dim); font-weight: 300; }
+  #paths .head i { display: inline-block; width: 2.4em; height: 2px; background: var(--s-path); }
+  #paths .head b { color: var(--ink); font-weight: 500; }
+  #paths .chips { display: flex; flex-wrap: wrap; gap: .45em; max-width: 46vw; }
+  button { font: inherit; color: var(--ink); background: transparent; border: 1px solid var(--card-edge); border-radius: 999px;
+    padding: .32em .9em; cursor: pointer; transition: border-color .2s, background .2s, opacity .2s; }
+  button:hover { border-color: var(--s-path); }
+  button.on { border-color: var(--s-path); background: var(--card); color: var(--s-path); }
+  button.ghost { color: var(--ink-dim); }
+  #card { position: absolute; right: 4.2vw; top: 4.6vh; width: min(34vw, 640px); background: var(--card); border: 1px solid var(--card-edge);
+    border-radius: 14px; padding: 1em 1.2em 1.05em; font-size: clamp(12px, .92vw, 17px); line-height: 1.55;
+    opacity: 0; transform: translateY(-6px); transition: opacity .25s, transform .25s; pointer-events: none; }
+  #card.show { opacity: 1; transform: none; pointer-events: auto; }
+  #card h2 { margin: 0; font-size: 1.45em; font-weight: 600; letter-spacing: .05em; }
+  #card h2 span { font-size: .6em; font-weight: 300; color: var(--ink-dim); margin-left: .6em; letter-spacing: .02em; }
+  #card p { margin: .35em 0 0; font-weight: 300; color: var(--ink); }
+  #card .rel { margin-top: .6em; display: flex; flex-wrap: wrap; gap: .4em; align-items: center; color: var(--ink-dim); font-weight: 300; }
+  #card .rel button { font-size: .9em; }
+  #card .x { position: absolute; right: .6em; top: .5em; border: 0; padding: .2em .5em; color: var(--ink-dim); font-size: 1.1em; }
+  #hint { position: absolute; right: 4.2vw; bottom: 4.6vh; font-size: clamp(10px, .78vw, 14px); color: var(--ink-dim); font-weight: 300;
+    letter-spacing: .04em; pointer-events: none; }
+</style>
+<script src="vendor/three/three.classic.js"></script>
+<script src="data.js"></script>
+</head>
+<body>
+<div id="art">
+  <canvas id="gl"></canvas>
+  <svg id="wires"></svg>
+  <div id="labels"></div>
+  <header><h1 id="t1"></h1><p id="t2"></p></header>
+  <div id="paths">
+    <div class="head"><i></i><b id="lg1"></b><span id="lg2"></span></div>
+    <div class="chips" id="chips"></div>
+  </div>
+  <div id="card"><button class="x" id="cardX">×</button><h2 id="cTitle"></h2><p id="cDesc"></p><div class="rel" id="cRel"></div></div>
+  <div id="hint"></div>
+</div>
+<script>
+(function () {
+  const D = window.DATA, THREE = window.THREE;
+  const Q = new URLSearchParams(location.search);
+  const FREEZE = Q.get('freeze') === '1';
+  let rotY = (parseFloat(Q.get('rot') || '-18')) * Math.PI / 180;
+  let tilt = (parseFloat(Q.get('tilt') || '4.6')) * Math.PI / 180;
+  let zoom = parseFloat(Q.get('zoom') || '1');
+  let T = parseFloat(Q.get('t') || '3.2');
+  const state = { focus: Q.get('focus') || '', path: Q.get('path') || '', showPaths: Q.get('paths') !== '0' };
+
+  // ---------- text from data ----------
+  const $ = id => document.getElementById(id);
+  $('t1').innerHTML = ''; $('t1').append(D.title.zh); const t1s = document.createElement('span'); t1s.textContent = D.title.en; $('t1').append(t1s);
+  $('t2').textContent = D.subtitle;
+  $('lg1').textContent = D.legend.path; $('lg2').textContent = D.legend.pathEn;
+  $('hint').textContent = D.ui.hint;
+
+  // ---------- colours from CSS ----------
+  const css = getComputedStyle(document.documentElement);
+  const col = n => new THREE.Color(css.getPropertyValue(n).trim());
+  const S = {}; for (const k of ['blue','cyan','indigo','gold','teal','lilac','hot','path']) S[k] = col('--s-' + k);
+  // each token: two spectral colours blended along a slow spatial wave (the iridescent banding of the reference)
+  const TONE = {
+    membrane: ['blue', 'cyan'], cytosol: ['blue', 'indigo'], nucleus: ['indigo', 'blue'], chromatin: ['indigo', 'indigo'],
+    nucleolus: ['lilac', 'cyan'], rer: ['cyan', 'teal'], ribo: ['hot', 'cyan'], ser: ['cyan', 'blue'], golgi: ['teal', 'cyan'],
+    vesicle: ['teal', 'hot'], lyso: ['lilac', 'indigo'], mito: ['indigo', 'lilac'], perox: ['teal', 'gold'], centro: ['hot', 'lilac']
+  };
+  const C = Object.fromEntries(Object.keys(TONE).map(k => [k, k]));
+  const SPARK = ['gold', 'teal', 'lilac', 'hot'];
+  const tmpC = new THREE.Color();
+  const colorFor = (tok, v) => {
+    if (rnd() < 0.05) return tmpC.copy(S[SPARK[Math.floor(rnd() * SPARK.length)]]);
+    const [a, b] = TONE[tok];
+    const w = 0.5 + 0.5 * Math.sin(v.x * 0.55 + v.y * 0.9 - v.z * 0.4 + 0.7);
+    return tmpC.copy(S[a]).lerp(S[b], w);
+  };
+
+  // ---------- seeded random ----------
+  let s = 20261223 >>> 0;
+  const rnd = () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const rr = (a, b) => a + (b - a) * rnd();
+  const gauss = () => { let u = 0, v = 0; while (!u) u = rnd(); while (!v) v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+  const randDir = () => { const v = new THREE.Vector3(gauss(), gauss(), gauss()); return v.normalize(); };
+
+  // ---------- particle buffers per organelle group ----------
+  const GROUPS = ['membrane','cytosol','nucleus','nucleolus','rer','ser','golgi','vesicle','lyso','mito','perox','centro','ribo'];
+  const gid = Object.fromEntries(GROUPS.map((g, i) => [g, i]));
+  const P = [], CO = [], SZ = [], AL = [], GR = [], NO = [];
+  const add = (g, v, c, size, alpha, n) => { const cc = colorFor(c, v); P.push(v.x, v.y, v.z); CO.push(cc.r, cc.g, cc.b); SZ.push(size); AL.push(alpha); GR.push(gid[g]); n ? NO.push(n.x, n.y, n.z) : NO.push(0, 0, 0); };
+  const anchors = {};
+
+  // cell membrane: ellipsoid shell, sparse body with brighter rim particles
+  const CELL = new THREE.Vector3(7.2, 3.5, 5.4);
+  for (let i = 0; i < 30000; i++) {
+    const d = randDir(), j = 1 + gauss() * 0.006;
+    const v = new THREE.Vector3(d.x * CELL.x * j, d.y * CELL.y * j, d.z * CELL.z * j);
+    const hot = rnd() < 0.06;
+    const n = new THREE.Vector3(v.x / (CELL.x * CELL.x), v.y / (CELL.y * CELL.y), v.z / (CELL.z * CELL.z)).normalize();
+    add('membrane', v, C.membrane, hot ? rr(0.04, 0.065) : rr(0.02, 0.04), hot ? rr(0.45, 0.75) : rr(0.12, 0.32), n);
+  }
+  { const d = new THREE.Vector3(0.93, 0.2, 0.3); anchors.membrane = d.multiplyScalar(1 / Math.hypot(d.x / CELL.x, d.y / CELL.y, d.z / CELL.z)); }
+
+  // cytosol dust
+  for (let i = 0; i < 5000; i++) {
+    const d = randDir(), r = Math.cbrt(rnd()) * 0.94;
+    add('cytosol', new THREE.Vector3(d.x * CELL.x * r, d.y * CELL.y * r, d.z * CELL.z * r), C.cytosol, rr(0.015, 0.03), rr(0.05, 0.14));
+  }
+
+  // nucleus: double membrane with pores, chromatin, nucleolus
+  const NUC = new THREE.Vector3(-0.8, -0.1, 0.0), NR = 1.95;
+  const pores = []; for (let i = 0; i < 46; i++) pores.push(randDir());
+  for (const [rad, n] of [[NR, 16000], [NR - 0.11, 11000]]) {
+    for (let i = 0; i < n; i++) {
+      const d = randDir();
+      let skip = false; for (const p of pores) if (d.dot(p) > 0.9985) { skip = true; break; }
+      if (skip) continue;
+      add('nucleus', d.clone().multiplyScalar(rad + gauss() * 0.01).add(NUC), C.nucleus, rr(0.025, 0.055), rr(0.18, 0.5));
+    }
+  }
+  for (const p of pores) { // bright pore rings
+    const t1 = new THREE.Vector3().crossVectors(p, Math.abs(p.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0)).normalize();
+    const t2 = new THREE.Vector3().crossVectors(p, t1);
+    for (let k = 0; k < 16; k++) {
+      const a = k / 16 * Math.PI * 2, r = 0.1;
+      const v = p.clone().multiplyScalar(NR - 0.05).addScaledVector(t1, Math.cos(a) * r).addScaledVector(t2, Math.sin(a) * r).add(NUC);
+      add('nucleus', v, C.nucleus, 0.05, 0.85);
+    }
+  }
+  for (let i = 0; i < 7000; i++) { // chromatin: clumpy cloud
+    const c = randDir().multiplyScalar(Math.cbrt(rnd()) * 1.45);
+    const v = c.clone().add(randDir().multiplyScalar(Math.abs(gauss()) * 0.16)).add(NUC);
+    add('nucleus', v, C.chromatin, rr(0.02, 0.05), rr(0.12, 0.34));
+  }
+  const NUCL = new THREE.Vector3(-0.35, 0.35, 0.45).add(NUC);
+  for (let i = 0; i < 4200; i++) {
+    const v = randDir().multiplyScalar(Math.pow(rnd(), 0.6) * 0.55).add(NUCL);
+    add('nucleolus', v, C.nucleolus, rr(0.03, 0.06), rr(0.18, 0.5));
+  }
+  anchors.nucleus = NUC.clone().add(new THREE.Vector3(-1.2, -1.1, 1.0));
+  anchors.nucleolus = NUCL.clone();
+
+  // rough ER: stacked wavy partial shells around the nucleus (back/right side), ribosomes on surface
+  for (let layer = 0; layer < 4; layer++) {
+    const base = NR + 0.42 + layer * 0.3;
+    for (let i = 0; i < 6500; i++) {
+      const th = rr(-1.35, 1.35);            // azimuth around y
+      const ph = rr(-0.75, 0.95);            // elevation
+      const w = 0.07 * Math.sin(th * 7 + layer * 1.7) + 0.05 * Math.sin(ph * 9 + layer);
+      const r = base + w;
+      const dir = new THREE.Vector3(Math.cos(ph) * Math.cos(th + 0.35), Math.sin(ph), -Math.cos(ph) * Math.sin(th + 0.35));
+      const v = dir.multiplyScalar(r).add(NUC);
+      const ribo = rnd() < 0.12;
+      add(ribo ? 'rer' : 'rer', v, ribo ? C.ribo : C.rer, ribo ? 0.06 : rr(0.025, 0.05), ribo ? 0.75 : rr(0.2, 0.5));
+    }
+  }
+  anchors.rer = NUC.clone().add(new THREE.Vector3(2.0, 1.7, -1.4));
+
+  // smooth ER: tubular network beyond the rough ER
+  const serCurves = [];
+  for (let c = 0; c < 9; c++) {
+    const pts = []; let p = new THREE.Vector3(rr(1.0, 2.2), rr(-1.6, -0.6), rr(-3.2, -1.6));
+    for (let k = 0; k < 6; k++) { pts.push(p.clone()); p.add(new THREE.Vector3(rr(-0.2, 0.9), rr(-0.35, 0.35), rr(-0.6, 0.6))); }
+    serCurves.push(new THREE.CatmullRomCurve3(pts));
+  }
+  for (const cv of serCurves) for (let i = 0; i < 1100; i++) {
+    const u = rnd(), p = cv.getPointAt(u), t = cv.getTangentAt(u);
+    const n = randDir(); n.addScaledVector(t, -n.dot(t)).normalize();
+    add('ser', p.addScaledVector(n, 0.085), C.ser, rr(0.02, 0.045), rr(0.2, 0.45));
+  }
+  anchors.ser = serCurves[4].getPointAt(0.7);
+
+  // Golgi: stack of curved cisternae, concave face toward the nucleus
+  const GOL = new THREE.Vector3(3.5, 1.0, -0.6);
+  const gAxis = new THREE.Vector3(0.3, 0.85, -0.4).normalize(); // cis -> trans, roughly screen-up so cisternae read as stacked crescents from the side
+  const gU = new THREE.Vector3().crossVectors(gAxis, new THREE.Vector3(0, 1, 0)).normalize();
+  const gV = new THREE.Vector3().crossVectors(gU, gAxis).normalize();
+  for (let k = 0; k < 6; k++) {
+    const off = (k - 2.5) * 0.17, R = 1.05 - Math.abs(k - 2.2) * 0.1;
+    for (let i = 0; i < 2600; i++) {
+      const a = rnd() * Math.PI * 2, rad = Math.sqrt(rnd()) * R;
+      const rim = rad > R * 0.86;
+      const sx = Math.cos(a) * rad * 1.35, sy = Math.sin(a) * rad * 0.55;
+      const bow = -(sx * sx) * 0.18;                         // cup shape
+      const v = GOL.clone().addScaledVector(gU, sx).addScaledVector(gV, sy).addScaledVector(gAxis, off + bow + gauss() * 0.012);
+      add('golgi', v, C.golgi, rim ? rr(0.04, 0.06) : rr(0.02, 0.04), rim ? rr(0.5, 0.8) : rr(0.18, 0.4));
+    }
+  }
+  anchors.golgi = GOL.clone().addScaledVector(gV, 0.75);
+
+  const sphereBlob = (g, c, center, r, n, sz, al, core) => {
+    for (let i = 0; i < n; i++) {
+      const shell = rnd() > (core || 0);
+      const v = shell ? randDir().multiplyScalar(r + gauss() * 0.008) : randDir().multiplyScalar(Math.cbrt(rnd()) * r * 0.75);
+      add(g, v.add(center), c, shell ? sz : sz * 0.8, shell ? al : al * 0.7);
+    }
+  };
+
+  // secretory vesicles from trans-Golgi toward the membrane
+  const vesPos = [];
+  const tg = GOL.clone().addScaledVector(gAxis, 0.75);
+  for (let i = 0; i < 6; i++) {
+    const v = tg.clone().lerp(new THREE.Vector3(5.6, 2.3, -0.8), i / 6 + 0.06).add(new THREE.Vector3(rr(-0.3, 0.3), rr(-0.25, 0.25), rr(-0.4, 0.4)));
+    vesPos.push(v); sphereBlob('vesicle', C.vesicle, v, rr(0.13, 0.2), 380, 0.035, 0.6, 0.15);
+  }
+  anchors.vesicle = vesPos[3];
+
+  // lysosomes
+  const lysoPos = [new THREE.Vector3(2.4, -1.7, 1.6), new THREE.Vector3(3.3, -1.5, 0.8), new THREE.Vector3(-2.9, -1.9, -2.4)];
+  for (const p of lysoPos) sphereBlob('lyso', C.lyso, p, 0.3, 1400, 0.04, 0.55, 0.45);
+  anchors.lyso = lysoPos[0];
+
+  // mitochondria: capsule outer membrane + folded cristae
+  const mitoDefs = [
+    { p: new THREE.Vector3(-4.6, -0.5, 1.8), r: [0.3, 0.5, 0.2] },
+    { p: new THREE.Vector3(-3.6, 0.7, -2.6), r: [0.1, -0.7, 0.3] },
+    { p: new THREE.Vector3(1.0, -1.5, 3.2),  r: [-0.2, 0.2, 0.1] },
+    { p: new THREE.Vector3(4.9, 0.5, 2.4),   r: [0.2, 1.2, -0.3] },
+    { p: new THREE.Vector3(-5.6, 0.2, -0.6), r: [0.0, 1.5, 0.1] }
+  ];
+  for (const m of mitoDefs) {
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(...m.r));
+    const L = 0.8, R = 0.4;
+    const put = (v, c, size, a) => add('mito', v.applyQuaternion(q).add(m.p), c, size, a);
+    for (let i = 0; i < 4200; i++) { // capsule surface
+      const x = rr(-L - R, L + R); const d = randDir();
+      let v;
+      if (Math.abs(x) <= L) { const a = rr(0, Math.PI * 2); v = new THREE.Vector3(x, Math.cos(a) * R, Math.sin(a) * R); }
+      else { const cx = Math.sign(x) * L; v = new THREE.Vector3(cx + Math.abs(d.x) * Math.sign(x) * R, d.y * R, d.z * R); }
+      put(v, C.mito, rr(0.025, 0.05), rr(0.25, 0.6));
+    }
+    for (let k = 0; k < 9; k++) { // cristae: wavy partial discs across the long axis
+      const x0 = -L - 0.1 + k * (2 * L + 0.2) / 8, side = k % 2 ? 1 : -1;
+      for (let i = 0; i < 260; i++) {
+        const a = rr(0, Math.PI * 2), rad = Math.sqrt(rnd()) * R * 0.9;
+        const y = Math.cos(a) * rad, z = Math.sin(a) * rad;
+        if (y * side < -R * 0.25) continue;
+        put(new THREE.Vector3(x0 + 0.06 * Math.sin(z * 9), y, z), C.mito, rr(0.02, 0.04), rr(0.3, 0.6));
+      }
+    }
+  }
+  anchors.mito = mitoDefs[0].p.clone();
+
+  // peroxisomes: single membrane + dense crystalloid core
+  const peroxPos = [new THREE.Vector3(-1.8, -1.6, 3.8), new THREE.Vector3(2.9, -0.9, -3.0)];
+  for (const p of peroxPos) {
+    sphereBlob('perox', C.perox, p, 0.36, 1600, 0.035, 0.5, 0.0);
+    for (let i = 0; i < 500; i++) add('perox', new THREE.Vector3(rr(-0.13, 0.13), rr(-0.13, 0.13), rr(-0.13, 0.13)).add(p), C.perox, 0.035, 0.7);
+  }
+  anchors.perox = peroxPos[0];
+
+  // centrosome: two perpendicular centrioles (9 triplets each) + faint matrix
+  const CEN = new THREE.Vector3(0.9, -1.9, 1.6);
+  for (const [axis, off] of [[new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 0)], [new THREE.Vector3(0, 1, 0), new THREE.Vector3(0.18, 0.28, 0)]]) {
+    const u = new THREE.Vector3().crossVectors(axis, new THREE.Vector3(0, 0, 1)).normalize();
+    const w = new THREE.Vector3().crossVectors(axis, u);
+    for (let b = 0; b < 9; b++) for (let t = 0; t < 3; t++) {
+      const a = b / 9 * Math.PI * 2 + t * 0.07, r = 0.13 + t * 0.012;
+      for (let i = 0; i < 40; i++) {
+        const v = CEN.clone().add(off).addScaledVector(axis, rr(-0.24, 0.24)).addScaledVector(u, Math.cos(a) * r).addScaledVector(w, Math.sin(a) * r);
+        add('centro', v, C.centro, 0.03, 0.75);
+      }
+    }
+  }
+  for (let i = 0; i < 900; i++) add('centro', randDir().multiplyScalar(Math.abs(gauss()) * 0.38).add(CEN), C.centro, 0.025, 0.16);
+  anchors.centro = CEN.clone();
+
+  // free ribosomes in the cytosol (avoid nucleus)
+  const riboPos = [];
+  for (let i = 0; i < 1600; i++) {
+    const d = randDir(), r = Math.cbrt(rnd()) * 0.9;
+    const v = new THREE.Vector3(d.x * CELL.x * r, d.y * CELL.y * r, d.z * CELL.z * r);
+    if (v.distanceTo(NUC) < NR + 0.25) continue;
+    riboPos.push(v); add('ribo', v, C.ribo, rr(0.04, 0.07), rr(0.45, 0.85));
+  }
+  { const want = new THREE.Vector3(-3.4, -1.4, 3.0); anchors.ribo = riboPos.reduce((a, b) => a.distanceTo(want) < b.distanceTo(want) ? a : b).clone(); }
+
+  // ---------- protein targeting paths (accent) ----------
+  const poreToward = target => { let best = pores[0], bd = -2; const dir = target.clone().sub(NUC).normalize(); for (const p of pores) { const d = p.dot(dir); if (d > bd) { bd = d; best = p; } } return best; };
+  const pS1 = new THREE.Vector3(-2.2, 1.6, 3.4);
+  const pore = poreToward(pS1);
+  const pathDefs = {
+    toNucleus: [pS1, new THREE.Vector3(-1.8, 1.4, 2.6), pore.clone().multiplyScalar(NR + 0.35).add(NUC), pore.clone().multiplyScalar(NR - 0.4).add(NUC)],
+    toMito:    [new THREE.Vector3(-3.4, 1.8, 2.6), new THREE.Vector3(-4.0, 0.9, 2.4), mitoDefs[0].p.clone().add(new THREE.Vector3(0.25, 0.1, 0.25))],
+    toPerox:   [new THREE.Vector3(0.2, -0.4, 4.4), new THREE.Vector3(-0.8, -0.9, 4.3), peroxPos[0].clone()],
+    secretory: [NUC.clone().add(new THREE.Vector3(1.1, 2.4, 0.9)), NUC.clone().add(new THREE.Vector3(2.2, 1.9, 0.2)), GOL.clone().addScaledVector(gAxis, -0.55),
+                GOL.clone(), tg.clone(), vesPos[2].clone(), vesPos[5].clone(), new THREE.Vector3(6.2, 2.25, -0.9), new THREE.Vector3(6.75, 2.55, -0.95)],
+    toLyso:    [GOL.clone(), tg.clone().add(new THREE.Vector3(0, -0.6, 0.8)), lysoPos[1].clone()]
+  };
+
+  const curves = D.paths.map(p => new THREE.CatmullRomCurve3(pathDefs[p.id], false, 'centripetal'));
+  const pathIdx = Object.fromEntries(D.paths.map((p, i) => [p.id, i]));
+
+  // ---------- pick volumes (screen-space spheres) ----------
+  const picks = [];
+  const pk = (id, c, r) => picks.push({ id, c: c.clone(), r });
+  pk('nucleus', NUC, NR); pk('nucleolus', NUCL, 0.6);
+  for (let th = -1.2; th <= 1.21; th += 0.4) for (let ph = -0.6; ph <= 0.9; ph += 0.5)
+    pk('rer', new THREE.Vector3(Math.cos(ph) * Math.cos(th + 0.35), Math.sin(ph), -Math.cos(ph) * Math.sin(th + 0.35)).multiplyScalar(NR + 0.85).add(NUC), 0.45);
+  for (const cv of serCurves) for (const u of [0.15, 0.5, 0.85]) pk('ser', cv.getPointAt(u), 0.3);
+  pk('golgi', GOL, 1.0);
+  for (const v of vesPos) pk('vesicle', v, 0.28);
+  for (const v of lysoPos) pk('lyso', v, 0.38);
+  for (const m of mitoDefs) { const ax = new THREE.Vector3(1, 0, 0).applyEuler(new THREE.Euler(...m.r)); for (const k of [-0.8, 0, 0.8]) pk('mito', m.p.clone().addScaledVector(ax, k), 0.5); }
+  for (const v of peroxPos) pk('perox', v, 0.45);
+  pk('centro', CEN, 0.5);
+
+  // ---------- renderer ----------
+  const canvas = $('gl');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true, alpha: true });
+  renderer.setClearColor(0x000000, 0);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(30, 16 / 9, 0.1, 200);
+  const world = new THREE.Group(); scene.add(world);
+
+  const vsh = `
+    attribute vec3 aColor; attribute float aSize; attribute float aAlpha; attribute float aGroup; attribute vec3 aNormal;
+    uniform float uProj; uniform float uFocusDist; uniform float uAperture; uniform float uPathA[5]; uniform float uGroupA[13];
+    varying vec3 vColor; varying float vAlpha; varying float vBlur; varying float vHot;
+    void main(){
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      float dist = -mv.z;
+      float f = 1.0;
+      if (aGroup > 99.5) { int k = int(aGroup - 100.0 + 0.5); for (int i = 0; i < 5; i++) if (i == k) f = uPathA[i]; }
+      else { int g = int(aGroup + 0.5); for (int i = 0; i < 13; i++) if (i == g) f = uGroupA[i]; }
+      float fr = 1.0;
+      if (dot(aNormal, aNormal) > 0.5) { vec3 n = normalize(normalMatrix * aNormal); fr = mix(0.35, 2.6, pow(1.0 - abs(dot(n, normalize(-mv.xyz))), 3.0)); }
+      float coc = abs(dist - uFocusDist) * uAperture;        // circle of confusion, world units
+      vBlur = clamp(coc * 6.0, 0.0, 1.0);
+      vColor = aColor; vHot = smoothstep(0.55, 1.0, aAlpha);
+      vAlpha = aAlpha * f * fr / (1.0 + coc * coc * 90.0);
+      gl_PointSize = max(1.5, (aSize * 3.2 + coc * 1.6) * uProj / dist);
+      gl_Position = projectionMatrix * mv;
+    }`;
+  const fsh = `
+    varying vec3 vColor; varying float vAlpha; varying float vBlur; varying float vHot;
+    void main(){
+      vec2 d = gl_PointCoord - 0.5; float r2 = dot(d, d) * 4.0;
+      if (r2 > 1.0) discard;
+      float core = exp(-r2 * mix(28.0, 3.0, vBlur)); float halo = exp(-r2 * 5.0) * 0.3 * (1.0 - vBlur);
+      float a = (core + halo) * vAlpha;
+      vec3 c = mix(vColor * 1.9, vec3(1.0), core * vHot * 0.75);
+      gl_FragColor = vec4(c * a, a);
+    }`;
+  const mkMat = () => new THREE.ShaderMaterial({ vertexShader: vsh, fragmentShader: fsh, transparent: true, depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: { uProj: { value: 1 }, uFocusDist: { value: 20 }, uAperture: { value: 0.055 },
+      uPathA: { value: [1, 1, 1, 1, 1] }, uGroupA: { value: new Array(13).fill(1) } } });
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  geo.setAttribute('aColor', new THREE.Float32BufferAttribute(CO, 3));
+  geo.setAttribute('aSize', new THREE.Float32BufferAttribute(SZ, 1));
+  geo.setAttribute('aAlpha', new THREE.Float32BufferAttribute(AL, 1));
+  geo.setAttribute('aGroup', new THREE.Float32BufferAttribute(GR, 1));
+  geo.setAttribute('aNormal', new THREE.Float32BufferAttribute(NO, 3));
+  const mat = mkMat(); world.add(new THREE.Points(geo, mat));
+
+  // paths: faint static trail + moving cargo (head + 5 tail points), group id = 100 + path index
+  const TP = [], TG = [];
+  curves.forEach((cv, ci) => { const n = Math.round(cv.getLength() * 120); for (let i = 0; i < n; i++) { const v = cv.getPointAt(i / n); TP.push(v.x, v.y, v.z); TG.push(100 + ci); } });
+  const nT = TG.length;
+  const pathCol = new Array(nT).fill(0).flatMap(() => [S.path.r, S.path.g, S.path.b]);
+  const trailGeo = new THREE.BufferGeometry();
+  trailGeo.setAttribute('position', new THREE.Float32BufferAttribute(TP, 3));
+  trailGeo.setAttribute('aColor', new THREE.Float32BufferAttribute(pathCol, 3));
+  trailGeo.setAttribute('aSize', new THREE.Float32BufferAttribute(new Array(nT).fill(0.03), 1));
+  trailGeo.setAttribute('aAlpha', new THREE.Float32BufferAttribute(new Array(nT).fill(0.2), 1));
+  trailGeo.setAttribute('aGroup', new THREE.Float32BufferAttribute(TG, 1));
+  trailGeo.setAttribute('aNormal', new THREE.Float32BufferAttribute(new Array(nT * 3).fill(0), 3));
+  const CARGO_PER = 46;
+  const cargoU = []; for (let c = 0; c < curves.length; c++) for (let i = 0; i < CARGO_PER; i++) cargoU.push([c, i / CARGO_PER + rr(-0.004, 0.004)]);
+  const nC = cargoU.length * 6;
+  const cargoPos = new Float32Array(nC * 3), cSz = [], cAl = [], cG = [], cCol = [];
+  for (const [c] of cargoU) for (let k = 0; k < 6; k++) {
+    cSz.push(k ? 0.07 - k * 0.009 : 0.11); cAl.push(k ? 0.75 - k * 0.12 : 1.0); cG.push(100 + c);
+    const w = k ? 0 : 0.25; cCol.push(S.path.r + (S.hot.r - S.path.r) * w, S.path.g + (S.hot.g - S.path.g) * w, S.path.b + (S.hot.b - S.path.b) * w);
+  }
+  const cargoGeo = new THREE.BufferGeometry();
+  cargoGeo.setAttribute('position', new THREE.BufferAttribute(cargoPos, 3));
+  cargoGeo.setAttribute('aColor', new THREE.Float32BufferAttribute(cCol, 3));
+  cargoGeo.setAttribute('aSize', new THREE.Float32BufferAttribute(cSz, 1));
+  cargoGeo.setAttribute('aAlpha', new THREE.Float32BufferAttribute(cAl, 1));
+  cargoGeo.setAttribute('aGroup', new THREE.Float32BufferAttribute(cG, 1));
+  cargoGeo.setAttribute('aNormal', new THREE.Float32BufferAttribute(new Array(nC * 3).fill(0), 3));
+  const pathMat = mkMat();
+  const pathGroup = new THREE.Group(); pathGroup.add(new THREE.Points(trailGeo, pathMat), new THREE.Points(cargoGeo, pathMat)); world.add(pathGroup);
+
+  const updateCargo = t => {
+    let o = 0;
+    for (const [c, u0] of cargoU) {
+      const cv = curves[c], L = cv.getLength(), speed = 0.55 / L;
+      for (let k = 0; k < 6; k++) {
+        const u = ((u0 + t * speed - k * 0.006 / Math.max(L / 6, 0.5)) % 1 + 1) % 1;
+        const v = cv.getPointAt(u); cargoPos[o++] = v.x; cargoPos[o++] = v.y; cargoPos[o++] = v.z;
+      }
+    }
+    cargoGeo.attributes.position.needsUpdate = true;
+  };
+
+  // ---------- labels ----------
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  const labs = D.organelles.map(o => {
+    const el = document.createElement('div'); el.className = 'lab';
+    const zh = document.createElement('div'); zh.className = 'zh'; zh.textContent = o.zh;
+    const en = document.createElement('div'); en.className = 'en'; en.textContent = o.en;
+    el.append(zh, en); $('labels').appendChild(el);
+    el.addEventListener('click', e => { e.stopPropagation(); setFocus(state.focus === o.id ? '' : o.id); });
+    const line = document.createElementNS(SVGNS, 'line'), dot = document.createElementNS(SVGNS, 'circle');
+    dot.setAttribute('r', '2.5'); $('wires').append(line, dot);
+    return { o, el, line, dot };
+  });
+
+  // path chips
+  const chips = {};
+  const allBtn = document.createElement('button'); allBtn.className = 'ghost'; $('chips').appendChild(allBtn);
+  allBtn.addEventListener('click', () => { state.showPaths = !state.showPaths; if (!state.showPaths) state.path = ''; apply(); });
+  for (const p of D.paths) {
+    const b = document.createElement('button'); b.textContent = p.zh; $('chips').appendChild(b); chips[p.id] = b;
+    b.addEventListener('click', () => setPath(state.path === p.id ? '' : p.id));
+  }
+
+  // ---------- state ----------
+  const orgById = Object.fromEntries(D.organelles.map(o => [o.id, o]));
+  const pathById = Object.fromEntries(D.paths.map(p => [p.id, p]));
+  const setFocus = id => { state.focus = id; if (id) state.path = ''; apply(); };
+  const setPath = id => { state.path = id; if (id) { state.focus = ''; state.showPaths = true; } apply(); };
+  let focusTarget = null;
+  const showCard = (title, en, desc, rel) => {
+    $('cTitle').textContent = title; const sp = document.createElement('span'); sp.textContent = en; $('cTitle').append(sp);
+    $('cDesc').textContent = desc; $('cRel').innerHTML = '';
+    if (rel && rel.length) {
+      const lab = document.createElement('span'); lab.textContent = D.ui.related; $('cRel').append(lab);
+      for (const pid of rel) { const b = document.createElement('button'); b.textContent = pathById[pid].zh; b.addEventListener('click', () => setPath(pid)); $('cRel').append(b); }
+    }
+    $('card').classList.add('show');
+  };
+  const apply = () => {
+    const f = state.focus, p = state.path;
+    const relOrg = p ? (pathById[p].organelles || []) : [];
+    mat.uniforms.uGroupA.value = GROUPS.map(g => f ? (g === f ? 1 : 0.12) : p ? (relOrg.includes(g) ? 1 : 0.22) : 1);
+    const rel = f ? (orgById[f].paths || []) : [];
+    pathMat.uniforms.uPathA.value = D.paths.map(q => p ? (q.id === p ? 1 : 0.08) : f ? (rel.includes(q.id) ? 1 : 0.08) : 1);
+    pathGroup.visible = state.showPaths;
+    allBtn.textContent = state.showPaths ? D.ui.hidePaths : D.ui.showPaths;
+    allBtn.classList.toggle('on', !state.showPaths);
+    for (const q of D.paths) { chips[q.id].classList.toggle('on', q.id === p); chips[q.id].style.opacity = state.showPaths ? 1 : 0.4; }
+    focusTarget = null;
+    if (f) { const o = orgById[f]; showCard(o.zh, o.en, o.desc, o.paths); focusTarget = anchors[f]; }
+    else if (p) { const q = pathById[p]; showCard(q.zh, q.en, q.desc, null); const cv = curves[pathIdx[p]]; focusTarget = cv.getPointAt(0.5); }
+    else $('card').classList.remove('show');
+    for (const l of labs) {
+      const dim = (f && f !== l.o.id) || (p && !relOrg.includes(l.o.id));
+      l.dim = !!dim; l.el.classList.toggle('dim', l.dim); l.el.classList.toggle('on', f === l.o.id);
+      l.line.classList.toggle('dim', l.dim); l.dot.classList.toggle('dim', l.dim);
+    }
+    dirty = true;
+  };
+  $('cardX').addEventListener('click', () => { state.focus = ''; state.path = ''; apply(); });
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') { state.focus = ''; state.path = ''; apply(); } });
+
+  // ---------- camera / interaction ----------
+  let WH = [1, 1], dirty = true, focusDist = 22, lastInput = -1e9;
+  const resize = () => {
+    const W = canvas.clientWidth, H = canvas.clientHeight;
+    renderer.setPixelRatio(window.devicePixelRatio || 1); renderer.setSize(W, H, false);
+    camera.aspect = W / H; camera.updateProjectionMatrix();
+    const proj = H * renderer.getPixelRatio() / (2 * Math.tan(camera.fov * Math.PI / 360));
+    mat.uniforms.uProj.value = proj; pathMat.uniforms.uProj.value = proj;
+    $('wires').setAttribute('viewBox', `0 0 ${W} ${H}`);
+    WH = [W, H]; dirty = true;
+  };
+  resize(); window.addEventListener('resize', resize);
+  const placeCamera = () => {
+    const fit = Math.max(1, (16 / 9) / camera.aspect) / zoom;
+    camera.position.set(0, 9.6 * fit, 19.6 * fit); camera.lookAt(0.3, -0.2, 0);
+    camera.updateMatrixWorld();
+  };
+
+  let drag = null;
+  const toScreen = v => { const p = v.clone().applyMatrix4(world.matrixWorld).project(camera); return [(p.x + 1) / 2 * WH[0], (1 - p.y) / 2 * WH[1], p.z]; };
+  const SMALL = new Set(['nucleolus', 'centro', 'vesicle', 'lyso', 'perox']);
+  const pickAt = (x, y) => {
+    let best = null;
+    for (const k of picks) {
+      const [sx, sy] = toScreen(k.c);
+      const edge = toScreen(k.c.clone().add(new THREE.Vector3(0, k.r, 0)));
+      const rPx = Math.max(10, Math.hypot(edge[0] - sx, edge[1] - sy));
+      const d = Math.hypot(x - sx, y - sy);
+      const score = rPx * (SMALL.has(k.id) ? 0.4 : 1);   // small organelles win over the large ones they sit in front of
+      if (d < rPx * 1.1 && (!best || score < best.score)) best = { id: k.id, score };
+    }
+    return best && best.id;
+  };
+  canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, moved: 0 }; canvas.setPointerCapture(e.pointerId); canvas.classList.add('drag'); lastInput = performance.now(); });
+  canvas.addEventListener('pointermove', e => {
+    if (drag) {
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
+      rotY += dx * 0.006; tilt = Math.min(0.9, Math.max(-0.5, tilt + dy * 0.004)); lastInput = performance.now(); dirty = true;
+    } else {
+      const r = canvas.getBoundingClientRect();
+      canvas.classList.toggle('hover', !!pickAt(e.clientX - r.left, e.clientY - r.top));
+    }
+  });
+  canvas.addEventListener('pointerup', e => {
+    canvas.classList.remove('drag');
+    if (drag && drag.moved < 6) { const r = canvas.getBoundingClientRect(); const id = pickAt(e.clientX - r.left, e.clientY - r.top); setFocus(id && id !== state.focus ? id : ''); }
+    drag = null;
+  });
+  canvas.addEventListener('wheel', e => { e.preventDefault(); zoom = Math.min(1.9, Math.max(0.7, zoom * Math.exp(-e.deltaY * 0.0012))); lastInput = performance.now(); dirty = true; }, { passive: false });
+
+  // ---------- label layout ----------
+  const layoutLabels = () => {
+    const [W, H] = WH;
+    const items = labs.map(l => { const [x, y] = toScreen(anchors[l.o.id]); return { l, x, y }; });
+    const cx = W * 0.5, gap = Math.max(40, H * 0.062), top = H * 0.24, bottom = H * 0.86;
+    for (const side of ['left', 'right']) {
+      const arr = items.filter(i => side === 'left' ? i.x < cx : i.x >= cx).sort((a, b) => a.y - b.y);
+      arr.forEach(i => i.ly = Math.min(Math.max(i.y, top), bottom));
+      for (let k = 1; k < arr.length; k++) arr[k].ly = Math.max(arr[k].ly, arr[k - 1].ly + gap);
+      const over = arr.length ? arr[arr.length - 1].ly - bottom : 0; if (over > 0) arr.forEach(i => i.ly -= over);
+      const colX = side === 'left' ? W * 0.135 : W * 0.865;
+      for (const i of arr) {
+        const { el, line, dot } = i.l;
+        el.classList.toggle('left', side === 'left'); el.classList.toggle('right', side === 'right');
+        el.style.top = i.ly + 'px';
+        if (side === 'left') { el.style.right = (W - colX + 6) + 'px'; el.style.left = ''; } else { el.style.left = (colX + 6) + 'px'; el.style.right = ''; }
+        line.setAttribute('x1', colX); line.setAttribute('y1', i.ly); line.setAttribute('x2', i.x); line.setAttribute('y2', i.y);
+        dot.setAttribute('cx', i.x); dot.setAttribute('cy', i.y);
+      }
+    }
+  };
+
+  // ---------- frame ----------
+  const draw = () => {
+    placeCamera();
+    world.rotation.set(tilt, rotY, 0); world.updateMatrixWorld();
+    // depth of field: focus on the selected organelle / path, else the cell centre
+    const tgt = focusTarget ? focusTarget.clone().applyMatrix4(world.matrixWorld) : new THREE.Vector3(0, 0, 0);
+    const want = camera.position.distanceTo(tgt);
+    focusDist = FREEZE ? want : focusDist + (want - focusDist) * 0.12;
+    mat.uniforms.uFocusDist.value = pathMat.uniforms.uFocusDist.value = focusDist;
+    if (state.showPaths) updateCargo(T);
+    renderer.render(scene, camera);
+    layoutLabels();
+  };
+  window.__cellDebug = { pickCenter: id => { const k = picks.find(q => q.id === id); return k && toScreen(k.c).slice(0, 2); }, pickAt };   // for automated interaction tests
+  apply();
+  if (FREEZE) { draw(); window.__ready = true; return; }
+  draw(); window.__ready = true;
+  let last = performance.now();
+  const loop = now => {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now; T += dt;
+    if (!drag && !state.focus && !state.path && now - lastInput > 5000) rotY += dt * 0.05;   // idle drift
+    draw(); requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
