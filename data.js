@@ -29,6 +29,6 @@ window.DATA = {
     { id: 'toLyso', zh: '高基氏體 → 溶體', en: 'Lysosomal sorting', organelles: ['golgi', 'lyso'],
       desc: '溶體酵素在高基氏體被加上甘露糖-6-磷酸標記，分裝成囊泡送往溶體。' }
   ],
-  ui: { hint: '拖曳旋轉 · 滾輪縮放 · 點胞器或標籤看說明 · Esc 回總覽', related: '相關路徑', showPaths: '顯示路徑', hidePaths: '隱藏路徑' },
+  ui: { hint: '拖曳旋轉 · 滾輪縮放 · 點胞器或標籤看說明 · Esc 回總覽', hintTouch: '單指旋轉 · 兩指縮放 · 點胞器看說明', related: '相關路徑', showPaths: '顯示路徑', hidePaths: '隱藏路徑' },
   legend: { path: '蛋白質運送路徑', pathEn: 'Protein targeting', signal: '訊號序列', signalEn: 'Signal sequence' }
 };

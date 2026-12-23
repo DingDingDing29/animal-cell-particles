@@ -2,7 +2,7 @@
 <html lang="zh-Hant-TW">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>動物細胞 · 3D 粒子</title>
 <meta name="description" content="可旋轉的 3D 粒子動物細胞：點胞器看說明，看蛋白質怎麼被送到各個胞器。">
 <!--
@@ -32,6 +32,7 @@
     --line: #8a95b8;
     --card: #0b1029;
     --card-edge: #2c3666;
+    --lab-bg: #050715b8;
   }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); overflow: hidden;
     font-family: "Kit Sans", sans-serif; -webkit-user-select: none; user-select: none; }
@@ -72,12 +73,31 @@
     border-radius: 14px; padding: 1em 1.2em 1.05em; font-size: clamp(12px, .92vw, 17px); line-height: 1.55;
     opacity: 0; transform: translateY(-6px); transition: opacity .25s, transform .25s; pointer-events: none; }
   #card.show { opacity: 1; transform: none; pointer-events: auto; }
-  #card h2 { margin: 0; font-size: 1.45em; font-weight: 600; letter-spacing: .05em; }
+  #card h2 { margin: 0; padding-right: 1.8em; font-size: 1.45em; font-weight: 600; letter-spacing: .05em; }
   #card h2 span { font-size: .6em; font-weight: 300; color: var(--ink-dim); margin-left: .6em; letter-spacing: .02em; }
   #card p { margin: .35em 0 0; font-weight: 300; color: var(--ink); }
   #card .rel { margin-top: .6em; display: flex; flex-wrap: wrap; gap: .4em; align-items: center; color: var(--ink-dim); font-weight: 300; }
   #card .rel button { font-size: .9em; }
   #card .x { position: absolute; right: .6em; top: .5em; border: 0; padding: .2em .5em; color: var(--ink-dim); font-size: 1.1em; }
+  /* 手機／窄畫面：標籤排在細胞上下兩側（橫放時左右兩側）拉線、說明卡改成底部面板、路徑按鈕折行 */
+  html, body { overscroll-behavior: none; }
+  #gl, .lab { touch-action: none; }
+  #card { touch-action: pan-y; }
+  .narrow header { left: 16px; top: 14px; }
+  .narrow header h1 { font-size: 22px; }
+  .narrow header p { font-size: 12px; margin-top: .35em; }
+  .narrow .lab { transform: none; padding: 2px 6px; background: var(--lab-bg); }
+  .narrow .lab .zh { font-size: 12px; font-weight: 500; letter-spacing: .02em; }
+  .narrow .lab .en { display: none; }
+  .narrow #paths { left: 0; right: 0; bottom: 10px; font-size: 13px; }
+  .narrow #paths .head { padding: 0 16px; margin-bottom: .45em; font-size: 11px; }
+  .narrow #paths .chips { max-width: none; padding: 0 12px; gap: .4em; }
+  .narrow #paths button { padding: .42em .8em; }
+  .narrow #card { left: 10px; right: 10px; top: auto; bottom: 10px; width: auto; max-height: 44vh; overflow-y: auto;
+    font-size: 14px; padding: .9em 1em 1em; border-radius: 16px; }
+  .narrow #card .x { font-size: 1.4em; padding: .1em .55em; }
+  .narrow.card-open #paths { visibility: hidden; }   /* the bottom sheet covers this row; its own 相關路徑 buttons take over */
+  .narrow #hint { right: auto; left: 16px; bottom: auto; top: 76px; font-size: 11px; }
   #hint { position: absolute; right: 4.2vw; bottom: 4.6vh; font-size: clamp(10px, .78vw, 14px); color: var(--ink-dim); font-weight: 300;
     letter-spacing: .04em; pointer-events: none; }
 </style>
@@ -103,7 +123,8 @@
   const Q = new URLSearchParams(location.search);
   const FREEZE = Q.get('freeze') === '1';
   let rotY = (parseFloat(Q.get('rot') || '-18')) * Math.PI / 180;
-  let tilt = (parseFloat(Q.get('tilt') || '4.6')) * Math.PI / 180;
+  const TILT_Q = Q.get('tilt');
+  let tilt = (parseFloat(TILT_Q || '4.6')) * Math.PI / 180, tiltTouched = !!TILT_Q;
   let zoom = parseFloat(Q.get('zoom') || '1');
   let T = parseFloat(Q.get('t') || '3.2');
   const state = { focus: Q.get('focus') || '', path: Q.get('path') || '', showPaths: Q.get('paths') !== '0' };
@@ -464,7 +485,7 @@
     const zh = document.createElement('div'); zh.className = 'zh'; zh.textContent = o.zh;
     const en = document.createElement('div'); en.className = 'en'; en.textContent = o.en;
     el.append(zh, en); $('labels').appendChild(el);
-    el.addEventListener('click', e => { e.stopPropagation(); setFocus(state.focus === o.id ? '' : o.id); });
+    el.addEventListener('click', e => { e.stopPropagation(); if (lastDragMoved > 12) return; setFocus(state.focus === o.id ? '' : o.id); });   // a drag that started on the label is not a click
     const line = document.createElementNS(SVGNS, 'line'), dot = document.createElementNS(SVGNS, 'circle');
     dot.setAttribute('r', '2.5'); $('wires').append(line, dot);
     return { o, el, line, dot };
@@ -492,7 +513,7 @@
       const lab = document.createElement('span'); lab.textContent = D.ui.related; $('cRel').append(lab);
       for (const pid of rel) { const b = document.createElement('button'); b.textContent = pathById[pid].zh; b.addEventListener('click', () => setPath(pid)); $('cRel').append(b); }
     }
-    $('card').classList.add('show');
+    $('card').classList.add('show'); document.body.classList.add('card-open');
   };
   const apply = () => {
     const f = state.focus, p = state.path;
@@ -507,7 +528,7 @@
     focusTarget = null;
     if (f) { const o = orgById[f]; showCard(o.zh, o.en, o.desc, o.paths); focusTarget = anchors[f]; }
     else if (p) { const q = pathById[p]; showCard(q.zh, q.en, q.desc, null); const cv = curves[pathIdx[p]]; focusTarget = cv.getPointAt(0.5); }
-    else $('card').classList.remove('show');
+    else { $('card').classList.remove('show'); document.body.classList.remove('card-open'); }
     for (const l of labs) {
       const dim = (f && f !== l.o.id) || (p && !relOrg.includes(l.o.id));
       l.dim = !!dim; l.el.classList.toggle('dim', l.dim); l.el.classList.toggle('on', f === l.o.id);
@@ -519,57 +540,147 @@
   window.addEventListener('keydown', e => { if (e.key === 'Escape') { state.focus = ''; state.path = ''; apply(); } });
 
   // ---------- camera / interaction ----------
-  let WH = [1, 1], dirty = true, focusDist = 22, lastInput = -1e9;
+  let WH = [1, 1], dirty = true, focusDist = -1, lastInput = -1e9, narrow = false;
   const resize = () => {
     const W = canvas.clientWidth, H = canvas.clientHeight;
-    renderer.setPixelRatio(window.devicePixelRatio || 1); renderer.setSize(W, H, false);
+    narrow = W < 760 || H < 520 || W / H < 1;
+    if (!tiltTouched) tilt = (W / H < 1 ? 40 : 4.6) * Math.PI / 180;   // portrait: look from higher up so the flat cell reads rounder and larger
+    document.body.classList.toggle('narrow', narrow);
+    $('hint').textContent = narrow ? D.ui.hintTouch : D.ui.hint;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); renderer.setSize(W, H, false);   // cap DPR: phones at 3x would triple the fill cost
     camera.aspect = W / H; camera.updateProjectionMatrix();
     const proj = H * renderer.getPixelRatio() / (2 * Math.tan(camera.fov * Math.PI / 360));
     mat.uniforms.uProj.value = proj; pathMat.uniforms.uProj.value = proj;
     $('wires').setAttribute('viewBox', `0 0 ${W} ${H}`);
-    WH = [W, H]; dirty = true;
+    WH = [W, H]; dirty = true; focusDist = -1;   // re-snap focus: camera distance changes with the layout
   };
   resize(); window.addEventListener('resize', resize);
   const placeCamera = () => {
-    const fit = Math.max(1, (16 / 9) / camera.aspect) / zoom;
+    const fit = Math.max(1, (16 / 9) / camera.aspect) * (narrow ? (camera.aspect < 1 ? 0.74 : 1.05) : 1) / zoom;
     camera.position.set(0, 9.6 * fit, 19.6 * fit); camera.lookAt(0.3, -0.2, 0);
     camera.updateMatrixWorld();
   };
 
-  let drag = null;
+  let drag = null, pinch = null, lastDragMoved = 0;
+  const ptrs = new Map(), art = $('art');
   const toScreen = v => { const p = v.clone().applyMatrix4(world.matrixWorld).project(camera); return [(p.x + 1) / 2 * WH[0], (1 - p.y) / 2 * WH[1], p.z]; };
   const SMALL = new Set(['nucleolus', 'centro', 'vesicle', 'lyso', 'perox']);
-  const pickAt = (x, y) => {
+  const pickAt = (x, y, touch) => {
     let best = null;
     for (const k of picks) {
       const [sx, sy] = toScreen(k.c);
       const edge = toScreen(k.c.clone().add(new THREE.Vector3(0, k.r, 0)));
-      const rPx = Math.max(10, Math.hypot(edge[0] - sx, edge[1] - sy));
+      const rTrue = Math.max(4, Math.hypot(edge[0] - sx, edge[1] - sy));
+      const rPx = Math.max(touch ? 22 : 10, rTrue);   // fingers need a bigger target
       const d = Math.hypot(x - sx, y - sy);
-      const score = rPx * (SMALL.has(k.id) ? 0.4 : 1);   // small organelles win over the large ones they sit in front of
+      // nearest centre relative to its own size wins; small organelles get a bonus over the large ones they sit in front of
+      const score = d / rTrue * (SMALL.has(k.id) ? 0.6 : 1);
       if (d < rPx * 1.1 && (!best || score < best.score)) best = { id: k.id, score };
     }
     return best && best.id;
   };
-  canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, moved: 0 }; canvas.setPointerCapture(e.pointerId); canvas.classList.add('drag'); lastInput = performance.now(); });
-  canvas.addEventListener('pointermove', e => {
+  const local = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const spread = () => { const [a, b] = [...ptrs.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]); };
+  const setZoom = z => { zoom = Math.min(2.4, Math.max(0.6, z)); lastInput = performance.now(); dirty = true; };
+  // one finger / mouse on the cell = rotate; two fingers anywhere = pinch zoom; a short tap = pick
+  art.addEventListener('pointerdown', e => {
+    ptrs.set(e.pointerId, [e.clientX, e.clientY]); lastInput = performance.now();
+    if (ptrs.size === 2) { pinch = { d: spread() || 1, zoom }; drag = null; canvas.classList.remove('drag'); return; }
+    const onLab = e.target.closest && e.target.closest('.lab');   // a drag may start on a label too (labels are small on phones)
+    if (ptrs.size === 1 && (e.target === canvas || onLab)) { drag = { x: e.clientX, y: e.clientY, moved: 0, touch: e.pointerType !== 'mouse', onCanvas: e.target === canvas }; canvas.classList.add('drag'); }
+  });
+  art.addEventListener('pointermove', e => {
+    if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pinch) { if (ptrs.size >= 2) setZoom(pinch.zoom * spread() / pinch.d); return; }
     if (drag) {
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
-      rotY += dx * 0.006; tilt = Math.min(0.9, Math.max(-0.5, tilt + dy * 0.004)); lastInput = performance.now(); dirty = true;
-    } else {
-      const r = canvas.getBoundingClientRect();
-      canvas.classList.toggle('hover', !!pickAt(e.clientX - r.left, e.clientY - r.top));
+      rotY += dx * 0.006; tilt = Math.min(0.9, Math.max(-0.5, tilt + dy * 0.004)); tiltTouched = true; lastInput = performance.now(); dirty = true;
+    } else if (e.pointerType === 'mouse' && e.target === canvas) {
+      const [x, y] = local(e); canvas.classList.toggle('hover', !!pickAt(x, y, false));
     }
   });
-  canvas.addEventListener('pointerup', e => {
-    canvas.classList.remove('drag');
-    if (drag && drag.moved < 6) { const r = canvas.getBoundingClientRect(); const id = pickAt(e.clientX - r.left, e.clientY - r.top); setFocus(id && id !== state.focus ? id : ''); }
-    drag = null;
-  });
-  canvas.addEventListener('wheel', e => { e.preventDefault(); zoom = Math.min(1.9, Math.max(0.7, zoom * Math.exp(-e.deltaY * 0.0012))); lastInput = performance.now(); dirty = true; }, { passive: false });
+  const endPtr = e => {
+    ptrs.delete(e.pointerId);
+    if (pinch) { if (!ptrs.size) pinch = null; return; }   // no rotate or pick until every finger of a pinch is up
+    lastDragMoved = drag ? drag.moved : 0;
+    if (drag && drag.onCanvas && e.type === 'pointerup' && drag.moved < (drag.touch ? 12 : 6)) { const [x, y] = local(e); const id = pickAt(x, y, drag.touch); setFocus(id && id !== state.focus ? id : ''); }
+    drag = null; canvas.classList.remove('drag');
+  };
+  art.addEventListener('pointerup', endPtr); art.addEventListener('pointercancel', endPtr);
+  // mouse wheel, and trackpad pinch (arrives as a wheel event with ctrlKey)
+  art.addEventListener('wheel', e => { e.preventDefault(); setZoom(zoom * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0012))); }, { passive: false });
+  // Safari trackpad / iOS fallbacks: stop the page itself from zooming
+  for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, e => e.preventDefault(), { passive: false });
 
   // ---------- label layout ----------
+  // phones: labels sit in rows above and below the cell (portrait) or in two side columns (landscape), each with a leader line
+  const narrowLimits = () => {
+    const top = $('hint').getBoundingClientRect().bottom + 8;
+    let bottom = $('paths').getBoundingClientRect().top - 8;
+    if ($('card').classList.contains('show')) bottom = $('card').getBoundingClientRect().top - 8;
+    return [top, bottom];
+  };
+  const cellBox = () => {   // screen bbox of the cell's outline
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (let k = 0; k < 24; k++) for (const yy of [-1, 0, 1]) {
+      const a = k / 24 * Math.PI * 2, r = Math.sqrt(1 - yy * yy * 0.6);
+      const [x, y] = toScreen(new THREE.Vector3(Math.cos(a) * CELL.x * r, yy * CELL.y * 0.77, Math.sin(a) * CELL.z * r));
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    return { x0, y0, x1, y1 };
+  };
+  const packLine = (arr, W) => {   // keep labels near their anchor's x, without overlapping, inside the screen
+    arr.sort((a, b) => a.x - b.x);
+    arr.forEach(i => i.lx = Math.max(6, Math.min(i.x - i.w / 2, W - 6 - i.w)));
+    for (let k = 1; k < arr.length; k++) arr[k].lx = Math.max(arr[k].lx, arr[k - 1].lx + arr[k - 1].w + 6);   // push right
+    let lim = W - 6;
+    for (let k = arr.length - 1; k >= 0; k--) { arr[k].lx = Math.min(arr[k].lx, lim - arr[k].w); lim = arr[k].lx - 6; }   // pull back from the right edge
+    if (arr.length && arr[0].lx < 6) { const d = 6 - arr[0].lx; arr.forEach(i => i.lx += d); }   // too wide for the line: keep the left edge, accept overflow on the right
+  };
+  const placeLab = (i, x, y, lx, ly) => {
+    const { el, line, dot } = i.l;
+    el.classList.remove('left', 'right'); el.style.visibility = line.style.visibility = dot.style.visibility = '';
+    el.style.left = x + 'px'; el.style.top = y + 'px'; el.style.right = '';
+    line.setAttribute('x1', lx); line.setAttribute('y1', ly); line.setAttribute('x2', i.x); line.setAttribute('y2', i.y);
+    dot.setAttribute('cx', i.x); dot.setAttribute('cy', i.y);
+  };
+  const layoutNarrow = () => {
+    const [W, H] = WH, [top, bottom] = narrowLimits(), box = cellBox();
+    const items = labs.map(l => { const [x, y] = toScreen(anchors[l.o.id]); return { l, x, y, w: l.el.offsetWidth, h: l.el.offsetHeight }; });
+    const h = Math.max(...items.map(i => i.h)), step = h + 6;
+    if (W < H) {   // portrait: two lines above the cell, two below
+      items.sort((a, b) => a.y - b.y);
+      const half = Math.ceil(items.length / 2), up = items.slice(0, half), down = items.slice(half);
+      let yUp2 = Math.min(box.y0 - 12 - h, bottom - h), yUp1 = yUp2 - step;            // yUp2 is the line nearer the cell
+      if (yUp1 < top) { yUp1 = top; yUp2 = top + step; }
+      let yDn1 = Math.max(box.y1 + 12, top), yDn2 = yDn1 + step;                         // yDn1 is the line nearer the cell
+      if (yDn2 + h > bottom) { yDn2 = bottom - h; yDn1 = yDn2 - step; }
+      for (const [band, near, far, below] of [[up, yUp2, yUp1, false], [down, yDn1, yDn2, true]]) {
+        band.sort((a, b) => a.x - b.x);
+        const lines = [band.filter((_, k) => k % 2 === 0), band.filter((_, k) => k % 2 === 1)];
+        lines.forEach((ln, li) => {
+          packLine(ln, W);
+          const y = li ? far : near;
+          for (const i of ln) placeLab(i, i.lx, y, i.lx + i.w / 2, below ? y : y + i.h);
+        });
+      }
+    } else {       // landscape phone: two side columns, like the desktop
+      const cx = (box.x0 + box.x1) / 2;
+      for (const side of ['left', 'right']) {
+        const arr = items.filter(i => side === 'left' ? i.x < cx : i.x >= cx).sort((a, b) => a.y - b.y);
+        arr.forEach(i => i.ly = Math.min(Math.max(i.y - h / 2, top), bottom - h));
+        for (let k = 1; k < arr.length; k++) arr[k].ly = Math.max(arr[k].ly, arr[k - 1].ly + step);
+        const over = arr.length ? arr[arr.length - 1].ly + h - bottom : 0; if (over > 0) arr.forEach(i => i.ly -= over);
+        for (const i of arr) {
+          const x = side === 'left' ? Math.max(6, box.x0 - 14 - i.w) : Math.min(W - 6 - i.w, box.x1 + 14);
+          placeLab(i, x, i.ly, side === 'left' ? x + i.w : x, i.ly + i.h / 2);
+        }
+      }
+    }
+  };
   const layoutLabels = () => {
+    if (narrow) return layoutNarrow();
+    for (const l of labs) l.el.style.visibility = l.line.style.visibility = l.dot.style.visibility = '';
     const [W, H] = WH;
     const items = labs.map(l => { const [x, y] = toScreen(anchors[l.o.id]); return { l, x, y }; });
     const cx = W * 0.5, gap = Math.max(40, H * 0.062), top = H * 0.24, bottom = H * 0.86;
@@ -597,13 +708,13 @@
     // depth of field: focus on the selected organelle / path, else the cell centre
     const tgt = focusTarget ? focusTarget.clone().applyMatrix4(world.matrixWorld) : new THREE.Vector3(0, 0, 0);
     const want = camera.position.distanceTo(tgt);
-    focusDist = FREEZE ? want : focusDist + (want - focusDist) * 0.12;
+    focusDist = FREEZE || focusDist < 0 ? want : focusDist + (want - focusDist) * 0.12;
     mat.uniforms.uFocusDist.value = pathMat.uniforms.uFocusDist.value = focusDist;
     if (state.showPaths) updateCargo(T);
     renderer.render(scene, camera);
     layoutLabels();
   };
-  window.__cellDebug = { pickCenter: id => { const k = picks.find(q => q.id === id); return k && toScreen(k.c).slice(0, 2); }, pickAt };   // for automated interaction tests
+  window.__cellDebug = { pickCenter: id => { const k = picks.find(q => q.id === id); return k && toScreen(k.c).slice(0, 2); }, pickAt, zoom: () => zoom, rot: () => rotY, narrow: () => narrow };   // for automated interaction tests
   apply();
   if (FREEZE) { draw(); window.__ready = true; return; }
   draw(); window.__ready = true;
